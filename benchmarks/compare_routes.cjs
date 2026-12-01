@@ -10,10 +10,10 @@ const os = require('node:os');
 
 const ROOT = path.resolve(__dirname, '..');
 
-function loadFunctions(relativePath, names) {
+function loadFunctions(relativePath, names, dependencies = {}) {
   const source = fs.readFileSync(path.join(ROOT, relativePath), 'utf8')
     .replace(/\bexport\s+function\s+/g, 'function ');
-  const context = {};
+  const context = { ...dependencies };
   vm.createContext(context);
   const exposed = names.map(name => name + ': ' + name).join(', ');
   vm.runInContext(source + '\nthis.benchmarkExports = {' + exposed + '};', context, {
@@ -30,12 +30,14 @@ const { migrateBuildingV1ToV2 } = loadFunctions(
 const { normalizeBuildingData } = loadFunctions(
   'assets/data/buildingAdapter.js', ['normalizeBuildingData']
 );
-// Share edge costs, adjacency and the priority queue with the app.
-const {
-  numeric, getEdgeCost, createAdjacency, MinHeap,
-} = loadFunctions('src/logic/pathfinder.js', [
-  'numeric', 'getEdgeCost', 'createAdjacency', 'MinHeap',
+const routing = loadFunctions('src/logic/pathfinder.js', [
+  'numeric', 'MinHeap', 'createAdjacency', 'getEdgeCost', 'getDoorMeasurements',
+  'makeRouteConstraints', 'emptyConstrainedResult', 'dominatesRoute', 'solveConstrainedRoute',
 ]);
+const { MinHeap, createAdjacency, getEdgeCost, solveConstrainedRoute } = routing;
+const { createHeuristic, findAStarPath, solveConstrainedAStar } = loadFunctions(
+  'benchmarks/astar.js', ['createHeuristic', 'findAStarPath', 'solveConstrainedAStar'], routing
+);
 
 function readMap() {
   const gmlDir = path.join(ROOT, 'assets', 'data', 'indoorgml');
@@ -186,75 +188,6 @@ function dijkstra(startId, goalId, mapData) {
 }
 
 // Greedy = Greedy Best-First Search: prioritize h(n), not accumulated cost.
-function createHeuristic(mapData) {
-  const { edges, nodeMap } = mapData;
-  let minCostPerHorizontalUnit = Infinity;
-  let minCostPerFloorLevel = Infinity;
-
-  for (const edge of edges) {
-    const from = nodeMap[edge.from];
-    const to = nodeMap[edge.to];
-    if (!from || !to) continue;
-
-    const dx = (Number(from.x) || 0) - (Number(to.x) || 0);
-    const dy = (Number(from.y) || 0) - (Number(to.y) || 0);
-    const horizontalDistance = Math.hypot(dx, dy);
-    const fromFloor = numeric(from.floor);
-    const toFloor = numeric(to.floor);
-    const floorDistance =
-      fromFloor === null || toFloor === null
-        ? 0
-        : Math.abs(fromFloor - toFloor);
-
-    for (const [source, target] of [
-      [from, to],
-      [to, from],
-    ]) {
-      const cost = getEdgeCost(edge, source.id, target.id, nodeMap);
-      if (!Number.isFinite(cost) || cost < 0) continue;
-
-      if (horizontalDistance > 0) {
-        minCostPerHorizontalUnit = Math.min(
-          minCostPerHorizontalUnit,
-          cost / horizontalDistance
-        );
-      }
-
-      if (floorDistance > 0 && edge.transition) {
-        minCostPerFloorLevel = Math.min(
-          minCostPerFloorLevel,
-          cost / floorDistance
-        );
-      }
-    }
-  }
-
-  return (nodeId, goalId) => {
-    const node = nodeMap[nodeId];
-    const goal = nodeMap[goalId];
-    if (!node || !goal) return 0;
-
-    const dx = (Number(node.x) || 0) - (Number(goal.x) || 0);
-    const dy = (Number(node.y) || 0) - (Number(goal.y) || 0);
-    const horizontalDistance = Math.hypot(dx, dy);
-    const horizontalBound = Number.isFinite(minCostPerHorizontalUnit)
-      ? horizontalDistance * minCostPerHorizontalUnit
-      : 0;
-
-    const nodeFloor = numeric(node.floor);
-    const goalFloor = numeric(goal.floor);
-    const floorDistance =
-      nodeFloor === null || goalFloor === null
-        ? 0
-        : Math.abs(nodeFloor - goalFloor);
-    const floorBound = Number.isFinite(minCostPerFloorLevel)
-      ? floorDistance * minCostPerFloorLevel
-      : 0;
-
-    return Math.max(horizontalBound, floorBound);
-  };
-}
-
 function greedyBestFirst(startId, goalId, mapData) {
   const adjacency = adjacencyFor(mapData);
   const heuristic = createHeuristic(mapData);
@@ -452,10 +385,17 @@ function csvText(records, columns) {
   ].join('\n') + '\n';
 }
 
-function runSuite(config, mapData) {
+function runSuite(config, mapData, constrained) {
   const rawAdjacency = adjacencyFor(mapData);
   const scenarios = getPairs(mapData, config.pairs, config.seed);
-  const algorithms = {
+  const constrainedDijkstra = (a, b) => solveConstrainedRoute(a, b, mapData, {
+    maxElevatorTransfers: 1,
+  });
+  const algorithms = constrained ? {
+    'Resource-Constrained A*': (a, b) => solveConstrainedAStar(a, b, mapData, { maxElevatorTransfers: 1 }),
+    'Resource-Constrained Dijkstra': constrainedDijkstra,
+  } : {
+    'A*': (a, b) => ({ path: findAStarPath(a, b, mapData) }),
     Dijkstra: (a, b) => dijkstra(a, b, mapData),
     Greedy: (a, b) => greedyBestFirst(a, b, mapData),
     ABC: (a, b, random) => artificialBeeColony(a, b, mapData, config, random),
@@ -465,7 +405,7 @@ function runSuite(config, mapData) {
   let invalid = 0;
 
   for (const scenario of scenarios) {
-    const reference = dijkstra(scenario.from, scenario.to, mapData);
+    const reference = constrained ? constrainedDijkstra(scenario.from, scenario.to) : dijkstra(scenario.from, scenario.to, mapData);
     const optimum = pathCost(reference.path, mapData, rawAdjacency);
     // Warm-up runs are not recorded.
     for (const name of names) {
@@ -483,6 +423,8 @@ function runSuite(config, mapData) {
         const route = result.path || [];
         const score = pathCost(route, mapData, rawAdjacency);
         const success = route.length > 0 && Number.isFinite(score) &&
+          (!constrained || (result.feasible && result.resources.elevatorTransfers <= 1 &&
+            route.filter((id, i) => i > 0 && mapData.nodeMap[id].floor !== mapData.nodeMap[route[i - 1]].floor).length <= 1)) &&
           route[0] === scenario.from && route[route.length - 1] === scenario.to;
         if (route.length && !success) invalid += 1;
         const gap = success && Number.isFinite(optimum) && optimum > 0
@@ -547,6 +489,7 @@ function runSuite(config, mapData) {
       runtime: { node: process.version, platform: process.platform,
         arch: process.arch, cpu: os.cpus()[0]?.model },
       input: ['assets/data/indoorgml/lc2.gml', 'assets/data/buildings/lc2.doors.json'],
+      maxElevatorTransfers: constrained ? 1 : null,
       config, nodes: mapData.nodes.length, edges: mapData.edges.length,
       scenarios,
     }, null, 2) + '\n');
@@ -561,7 +504,7 @@ function runSuite(config, mapData) {
     '',
     'Generated: ' + new Date().toISOString(),
     '',
-    '## Algorithms',
+    constrained ? '## Single elevator ride limit' : '## Baseline algorithms',
     '| Algorithm | Success rate | Mean time (ms) | p95 (ms) | Mean optimality gap | Optimal answers |',
     '|---|---:|---:|---:|---:|---:|',
     table,
@@ -569,11 +512,16 @@ function runSuite(config, mapData) {
     '## Experimental method',
     '- The graph combines the LC2 IndoorGML map and its doorway survey via the project parser and adapter.',
     '- Identical wheelchair eligibility and directed transition costs come from the production pathfinder getEdgeCost().',
-    '- Dijkstra is the optimal-cost reference for the nonnegative edge weights.',
-    '- Greedy means Greedy Best-First Search using a distance-based heuristic (not Greedy Nearest Neighbor).',
-    '- ABC is a stochastic, fixed-budget Artificial Bee Colony **route-search adaptation** with employed/onlooker/scout phases and randomized feasible-path repair; it does not call Dijkstra internally.',
+    ...(constrained ? [
+      '- Both methods use the same edge costs, resource limits and label dominance rules with maxElevatorTransfers = 1.',
+      '- The Dijkstra reference uses the live routing solver and prioritizes accumulated cost.',
+    ] : [
+    '- A* is the preserved baseline findAStarPath(); the live app uses Resource-Constrained Dijkstra with COP constraints. Dijkstra is the optimal-cost reference for nonnegative weights.',
+    '- Greedy means Greedy Best-First Search using the benchmark distance heuristic (not Greedy Nearest Neighbor).',
+    '- ABC is a stochastic, fixed-budget Artificial Bee Colony **route-search adaptation** with employed/onlooker/scout phases and randomized feasible-path repair; it does not call Dijkstra/A* internally.',
+    ]),
     '- All algorithms are warmed up; timed runs include their per-query graph/heuristic preparation.',
-    '- Dijkstra optimum is computed separately outside timed runs.',
+    '- Dijkstra optimum is computed separately outside timed runs. A* is not assumed optimal; deviations are reported.',
     '- Costs are **abstract routing weights**, not meters or guaranteed travel time.',
     '- Failures count against success and optimal-answer rates; gap averages cover successful paths only.',
     '- Performance depends on CPU, Node version, JIT and ABC budget. Repeat with more routes and independent seeds.',
@@ -600,7 +548,8 @@ function runSuite(config, mapData) {
 try {
   const config = optionsFromArgs(process.argv.slice(2));
   const mapData = readMap();
-  runSuite(config, mapData);
+  runSuite(config, mapData, false);
+  runSuite({ ...config, output: path.join(config.output, 'constrained') }, mapData, true);
 } catch (error) {
   console.error(error.stack || error.message);
   process.exitCode = 1;
