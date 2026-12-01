@@ -243,144 +243,17 @@ function createAdjacency(nodes, edges) {
   return adjacency;
 }
 
-function createHeuristic(mapData) {
-  const { edges, nodeMap } = mapData;
-  let minCostPerHorizontalUnit = Infinity;
-  let minCostPerFloorLevel = Infinity;
-
-  for (const edge of edges) {
-    const from = nodeMap[edge.from];
-    const to = nodeMap[edge.to];
-    if (!from || !to) continue;
-
-    const dx = (Number(from.x) || 0) - (Number(to.x) || 0);
-    const dy = (Number(from.y) || 0) - (Number(to.y) || 0);
-    const horizontalDistance = Math.hypot(dx, dy);
-    const fromFloor = numeric(from.floor);
-    const toFloor = numeric(to.floor);
-    const floorDistance =
-      fromFloor === null || toFloor === null
-        ? 0
-        : Math.abs(fromFloor - toFloor);
-
-    for (const [source, target] of [
-      [from, to],
-      [to, from],
-    ]) {
-      const cost = getEdgeCost(edge, source.id, target.id, nodeMap);
-      if (!Number.isFinite(cost) || cost < 0) continue;
-
-      if (horizontalDistance > 0) {
-        minCostPerHorizontalUnit = Math.min(
-          minCostPerHorizontalUnit,
-          cost / horizontalDistance
-        );
-      }
-
-      if (floorDistance > 0 && edge.transition) {
-        minCostPerFloorLevel = Math.min(
-          minCostPerFloorLevel,
-          cost / floorDistance
-        );
-      }
-    }
-  }
-
-  return (nodeId, goalId) => {
-    const node = nodeMap[nodeId];
-    const goal = nodeMap[goalId];
-    if (!node || !goal) return 0;
-
-    const dx = (Number(node.x) || 0) - (Number(goal.x) || 0);
-    const dy = (Number(node.y) || 0) - (Number(goal.y) || 0);
-    const horizontalDistance = Math.hypot(dx, dy);
-    const horizontalBound = Number.isFinite(minCostPerHorizontalUnit)
-      ? horizontalDistance * minCostPerHorizontalUnit
-      : 0;
-
-    const nodeFloor = numeric(node.floor);
-    const goalFloor = numeric(goal.floor);
-    const floorDistance =
-      nodeFloor === null || goalFloor === null
-        ? 0
-        : Math.abs(nodeFloor - goalFloor);
-    const floorBound = Number.isFinite(minCostPerFloorLevel)
-      ? floorDistance * minCostPerFloorLevel
-      : 0;
-
-    return Math.max(horizontalBound, floorBound);
-  };
-}
-
 function compareQueueItems(a, b) {
   return (
-    a.f - b.f ||
     a.g - b.g ||
     a.path.length - b.path.length ||
     a.path.join('|').localeCompare(b.path.join('|'))
   );
 }
 
-export function findAStarPath(startId, goalId, mapData) {
-  const { nodes, edges, nodeMap } = mapData;
-  if (!nodeMap[startId] || !nodeMap[goalId]) return [];
-  if (startId === goalId) return [startId];
-
-  const adjacency = createAdjacency(nodes, edges);
-  const heuristic = createHeuristic(mapData);
-  const open = new MinHeap(compareQueueItems);
-  const bestCost = new Map([[startId, 0]]);
-  const previous = new Map();
-
-  open.push({
-    id: startId,
-    g: 0,
-    f: heuristic(startId, goalId),
-    path: [startId],
-  });
-
-  while (open.size > 0) {
-    const current = open.pop();
-    if (current.g !== bestCost.get(current.id)) continue;
-
-    if (current.id === goalId) {
-      const path = [];
-      let id = goalId;
-      while (id !== undefined) {
-        path.unshift(id);
-        if (id === startId) break;
-        id = previous.get(id);
-      }
-      return path[0] === startId ? path : [];
-    }
-
-    for (const { edge, next } of adjacency.get(current.id) || []) {
-      if (nodeMap[next]?.type === 'room' && next !== goalId && !nodeMap[next].accessibility?.throughRoom) continue;
-
-      const edgeCost = getEdgeCost(edge, current.id, next, nodeMap);
-      if (!Number.isFinite(edgeCost)) continue;
-
-      const candidateCost = current.g + edgeCost;
-      if (candidateCost >= (bestCost.get(next) ?? Infinity)) continue;
-
-      bestCost.set(next, candidateCost);
-      previous.set(next, current.id);
-      open.push({
-        id: next,
-        g: candidateCost,
-        f: candidateCost + heuristic(next, goalId),
-        path: [...current.path, next],
-      });
-    }
-  }
-
-  return [];
-}
-
-
 // Constraint Optimization Problem (COP): minimum-cost accessible path
 // with optional *route-wide* resource limits. Dijkstra keeps non-dominated labels and
-// expands them by accumulated cost. The benchmark can enable an A* heuristic.
+// expands them by accumulated cost.
 // It is an exact search for nonnegative edge costs, not a CP-SAT solver.
 //
 // Inputs are the app's routing graph. Unmeasured width,
@@ -463,17 +336,13 @@ export function solveConstrainedRoute(startId, goalId, mapData, options = {}) {
   }
 
   const adjacency = createAdjacency(nodes, edges);
-  // A* lower bound remains admissible after imposing extra constraints:
-  // restricting feasible paths cannot decrease the true remaining cost.
-  const heuristic = options.useHeuristic === true ? createHeuristic(mapData) : () => 0;
   const frontier = new MinHeap((a, b) =>
-    a.f - b.f || a.cost - b.cost || a.id.localeCompare(b.id)
+    a.cost - b.cost || a.id.localeCompare(b.id)
   );
   const labels = new Map();
   const initial = {
     id: startId,
     cost: 0,
-    f: heuristic(startId, goalId),
     elevatorTransfers: 0,
     steepSegments: 0,
     thresholdSegments: 0,
@@ -542,7 +411,6 @@ export function solveConstrainedRoute(startId, goalId, mapData, options = {}) {
       const candidate = {
         id: next,
         cost,
-        f: cost + heuristic(next, goalId),
         elevatorTransfers,
         steepSegments,
         thresholdSegments,
@@ -581,7 +449,6 @@ export function findAllPaths(startId, goalId, mapData) {
   if (startId === goalId) return [[startId]];
 
   const adjacency = createAdjacency(nodes, edges);
-  const heuristic = createHeuristic(mapData);
   const open = new MinHeap(compareQueueItems);
   const routes = [];
   const seenRoutes = new Set();
@@ -589,7 +456,6 @@ export function findAllPaths(startId, goalId, mapData) {
   open.push({
     id: startId,
     g: 0,
-    f: heuristic(startId, goalId),
     path: [startId],
     visited: new Set([startId]),
   });
@@ -620,7 +486,6 @@ export function findAllPaths(startId, goalId, mapData) {
       open.push({
         id: next,
         g: nextCost,
-        f: nextCost + heuristic(next, goalId),
         path,
         visited,
       });

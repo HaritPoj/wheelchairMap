@@ -39,10 +39,6 @@ const findPath = loadNamedExport(
   fs.readFileSync('./src/logic/pathfinder.js', 'utf8'),
   'findPath'
 );
-const findAStarPath = loadNamedExport(
-  fs.readFileSync('./src/logic/pathfinder.js', 'utf8'),
-  'findAStarPath'
-);
 const solveConstrainedRoute = loadNamedExport(
   fs.readFileSync('./src/logic/pathfinder.js', 'utf8'),
   'solveConstrainedRoute'
@@ -343,7 +339,7 @@ assert.strictEqual(
   'Cross-floor routing must fail when the elevator transition is removed'
 );
 
-// COP is the app's live route solver, not a post-filter for A*.
+// The screen uses the constrained solver for live navigation.
 const appScreenSource = fs.readFileSync('./src/screens/NavigationScreen.js', 'utf8');
 assert.ok(
   appScreenSource.includes('solveConstrainedRoute('),
@@ -353,10 +349,6 @@ sameValues(
   findPath(room124.id, room211.id, mapData),
   solveConstrainedRoute(room124.id, room211.id, mapData).path,
   'findPath must delegate to COP'
-);
-assert.ok(
-  findAStarPath(room124.id, room211.id, mapData).length > 0,
-  'Original A* should remain available as a separate benchmark baseline'
 );
 
 const copCrossFloor = solveConstrainedRoute(room124.id, room211.id, mapData, {
@@ -523,7 +515,7 @@ assert.strictEqual(restrictedRoute.cost, 111);
 sameValues(
   restrictedRoute.path,
   ['s', 'junction', 'g'],
-  'Constrained A* must keep the non-dominated higher-cost label'
+  'Constrained Dijkstra must keep the non-dominated higher-cost label'
 );
 
 

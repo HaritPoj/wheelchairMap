@@ -1,15 +1,14 @@
 # LC2 routing algorithm benchmark (standalone)
 
-This experiment is **outside the React Native/Expo app**. It reads `lc2.gml` and `lc2.doors.json` through the same parser and adapter as the app, then compares four methods on the **same accessibility-aware weighted graph**.
+This experiment is **outside the React Native/Expo app**. It reads `lc2.gml` and `lc2.doors.json` through the same parser and adapter as the app, then compares three methods on the **same accessibility-aware weighted graph**.
 
 | Algorithm | Definition | Qualification |
 |---|---|---|
-| A* | `findAStarPath()` from `src/logic/pathfinder.js` | Standalone A* baseline, with the same edge accessibility rules and heuristic |
 | Dijkstra | Uniform-cost search | Optimal-cost reference for nonnegative weights |
 | Greedy | Greedy Best-First Search (sorts frontier by heuristic) | May be nonoptimal |
 | ABC | Artificial Bee Colony discrete-route adaptation | Stochastic, fixed search budget |
 
-The ABC adaptation uses employed bees, onlooker bees, scout restarts, and randomized DFS to generate and repair valid candidate paths; it does not call Dijkstra or A* internally. It is an experimental ABC route-search adaptation, not a claim of implementing any specific published ABC variant.
+The ABC adaptation uses employed bees, onlooker bees, scout restarts, and randomized DFS to generate and repair valid candidate paths; it does not call Dijkstra internally. It is an experimental ABC route-search adaptation, not a claim of implementing any specific published ABC variant.
 
 ## Quick start (PowerShell, from repository root)
 
@@ -28,7 +27,7 @@ node benchmarks/create_charts.cjs
 
 This writes `execution_time.svg`, `optimal_answers.svg`, and `success_rate.svg` to `benchmarks/results/`. You can open these SVGs in a browser or insert them into slides.
 
-Run `npm ci` from the repository root to install the XML reader and project dependencies. The benchmark runs in Node.js. Its A* baseline remains separate from the app’s Resource-Constrained Dijkstra solver.
+Run `npm ci` from the repository root to install the XML reader and project dependencies. The benchmark runs in Node.js.
 
 Run the benchmarking harness smoke test:
 
@@ -54,8 +53,6 @@ Options: `--pairs`, `--runs`, `--seed`, `--abc-sources`, `--abc-cycles`, `--abc-
 
 **Cost is the existing graph routing weight**, not meters, walking time, or surveyed accessibility. Some door widths/slopes remain unknown in the map data.
 
-The same command also writes a second report and CSVs under `results/constrained/`. Both runs use identical scenarios. This second suite compares the live Resource-Constrained Dijkstra against the same solver with its A* heuristic enabled. Both enforce the app's limit of one elevator ride per route. Use the second suite for comparisons under that limit.
-
 ## Methodology and limits
 
 1. All algorithms use the LC2 map, doorway survey and production `getEdgeCost()` rules. Wheelchair-inaccessible transitions, forbidden stairs, applicable width/slope/threshold constraints, and elevator-only cross-floor movement are treated identically.
@@ -65,4 +62,4 @@ The same command also writes a second report and CSVs under `results/constrained
 5. Dijkstra cost is computed separately as the ground truth for nonnegative weighted edges. Report gap as 100 × (route cost − Dijkstra cost) / Dijkstra cost, as well as success rate.
 6. Run multiple seeds on the same hardware/Node version to estimate variability; do not infer statistical significance from one short run.
 
-**Important:** The A* heuristic is a nonnegative graph-weight distance lower bound, designed to be admissible on the current graph; it has not been formally validated for every future geometry/transition extension. Any positive optimality gap compared to Dijkstra must be reported, not ignored. ABC is a tunable-budget heuristic and should not be presented as an equal-computation-cost comparison without further controls.
+**Important:** Any positive optimality gap compared to Dijkstra must be reported, not ignored. ABC is a tunable-budget heuristic and should not be presented as an equal-computation-cost comparison without further controls.
