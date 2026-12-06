@@ -211,7 +211,7 @@ Greedy Best-First Search, and Artificial Bee Colony:
 
 ```bash
 node benchmarks/test_benchmark.cjs
-node benchmarks/compare_routes.cjs --pairs 20 --runs 10 --seed 42
+node benchmarks/compare_routes.cjs --pairs 200 --abc-runs 10 --seed 42
 node benchmarks/create_charts.cjs
 ```
 

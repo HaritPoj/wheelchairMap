@@ -42,12 +42,12 @@ function readMap() {
 
 function optionsFromArgs(argv) {
   const options = {
-    pairs: 12, runs: 5, seed: 42,
+    pairs: 200, abcRuns: 10, seed: 42,
     abcSources: 12, abcCycles: 40, abcLimit: 12,
     output: path.join(__dirname, 'results'),
   };
   const keys = {
-    '--pairs': 'pairs', '--runs': 'runs', '--seed': 'seed',
+    '--pairs': 'pairs', '--abc-runs': 'abcRuns', '--runs': 'abcRuns', '--seed': 'seed',
     '--abc-sources': 'abcSources', '--abc-cycles': 'abcCycles',
     '--abc-limit': 'abcLimit',
   };
@@ -56,8 +56,8 @@ function optionsFromArgs(argv) {
     if (arg === '--help' || arg === '-h') {
       console.log(
         'Usage: node benchmarks/compare_routes.cjs [options]\n' +
-        '--pairs N        Number of test origin/destination pairs (default 12)\n' +
-        '--runs N         Repetitions per pair/algorithm (default 5)\n' +
+        '--pairs N        Number of test origin/destination pairs (default 200)\n' +
+        '--abc-runs N     ABC repetitions per pair (default 10; alias: --runs)\n' +
         '--seed N         Reproducible random seed (default 42)\n' +
         '--abc-sources N  ABC food sources (default 12)\n' +
         '--abc-cycles N   ABC cycles (default 40)\n' +
@@ -68,7 +68,7 @@ function optionsFromArgs(argv) {
       process.exit(0);
     }
     if (arg === '--smoke') {
-      options.pairs = 3; options.runs = 1;
+      options.pairs = 3; options.abcRuns = 1;
       options.abcSources = 5; options.abcCycles = 6; options.abcLimit = 4;
       continue;
     }
@@ -179,16 +179,18 @@ function runSuite(config, mapData, constrained) {
   const records = [];
   let invalid = 0;
 
-  for (const scenario of scenarios) {
-    const reference = constrained ? constrainedDijkstra(scenario.from, scenario.to) : dijkstra(scenario.from, scenario.to, mapData);
-    const optimum = pathCost(reference.path, mapData, rawAdjacency);
-    // Warm-up runs are not recorded.
-    for (const name of names) {
-      algorithms[name](scenario.from, scenario.to, rngFromSeed(config.seed));
-    }
-    for (let run = 1; run <= config.runs; run += 1) {
-      const order = names.slice(run % names.length).concat(names.slice(0, run % names.length));
-      for (const name of order) {
+  // Warm up each method once before collecting the timed trials.
+  for (const name of names) {
+    algorithms[name](scenarios[0].from, scenarios[0].to, rngFromSeed(config.seed));
+  }
+  const referenceName = constrained ? 'Resource-Constrained Dijkstra' : 'Dijkstra';
+  for (const [index, scenario] of scenarios.entries()) {
+    const offset = index % names.length;
+    const order = names.slice(offset).concat(names.slice(0, offset));
+    const trials = [];
+    for (const name of order) {
+      const repetitions = name === 'ABC' ? config.abcRuns : 1;
+      for (let run = 1; run <= repetitions; run += 1) {
         const runSeed = (config.seed + run * 100003 +
           Number(scenario.id.slice(1)) * 1009) >>> 0;
         const random = rngFromSeed(runSeed);
@@ -202,21 +204,22 @@ function runSuite(config, mapData, constrained) {
             route.filter((id, i) => i > 0 && mapData.nodeMap[id].floor !== mapData.nodeMap[route[i - 1]].floor).length <= 1)) &&
           route[0] === scenario.from && route[route.length - 1] === scenario.to;
         if (route.length && !success) invalid += 1;
-        const gap = success && Number.isFinite(optimum) && optimum > 0
-          ? 100 * (score - optimum) / optimum : null;
-        records.push({
+        trials.push({
           scenario: scenario.id, group: scenario.group,
           from: scenario.from, to: scenario.to, run, seed: runSeed,
           algorithm: name, success: success ? 1 : 0,
-          cost: success ? round(score) : '',
-          dijkstra_optimum: Number.isFinite(optimum) ? round(optimum) : '',
-          gap_percent: round(gap),
+          cost: success ? score : null,
           elapsed_ms: round(duration),
           expanded_nodes: result.expanded ?? '',
           abc_evaluations: result.evaluations ?? '',
           path: success ? route.join('>') : '',
         });
       }
+    }
+    const optimum = trials.find(row => row.algorithm === referenceName).cost;
+    for (const row of trials) {
+      const gap = row.success && optimum > 0 ? 100 * (row.cost - optimum) / optimum : null;
+      records.push({ ...row, cost: round(row.cost), dijkstra_optimum: round(optimum), gap_percent: round(gap) });
     }
   }
 
@@ -296,14 +299,15 @@ function runSuite(config, mapData, constrained) {
     '- ABC is a stochastic, fixed-budget Artificial Bee Colony **route-search adaptation** with employed/onlooker/scout phases and randomized feasible-path repair; it does not call Dijkstra/A* internally.',
     ]),
     '- All algorithms are warmed up; timed runs include their per-query graph/heuristic preparation.',
-    '- Dijkstra optimum is computed separately outside timed runs. A* is not assumed optimal; deviations are reported.',
+    '- The Dijkstra trial for each pair supplies its reference cost. Route scoring and comparisons are outside the timed search.',
     '- Costs are **abstract routing weights**, not meters or guaranteed travel time.',
     '- Failures count against success and optimal-answer rates; gap averages cover successful paths only.',
     '- Performance depends on CPU, Node version, JIT and ABC budget. Repeat with more routes and independent seeds.',
     '',
     '## Configuration',
     'Node: ' + process.version + '; platform: ' + process.platform + '; CPU: ' + os.cpus()[0]?.model,
-    'Pairs: ' + config.pairs + '; runs/pair: ' + config.runs + '; seed: ' + config.seed,
+    'Pairs: ' + config.pairs + '; seed: ' + config.seed,
+    constrained ? 'Timed runs per pair: 1 per method.' : 'Timed runs per pair: 1 each for A*, Dijkstra and Greedy; ' + config.abcRuns + ' for ABC.',
     'ABC food sources: ' + config.abcSources + '; cycles: ' +
       config.abcCycles + '; scout limit: ' + config.abcLimit,
     'Graph: ' + mapData.nodes.length + ' nodes, ' + mapData.edges.length + ' edges.',

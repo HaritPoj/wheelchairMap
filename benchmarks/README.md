@@ -17,7 +17,7 @@ The ABC adaptation uses employed bees, onlooker bees, scout restarts, and random
 git switch main
 git pull --ff-only
 node benchmarks/compare_routes.cjs --smoke
-node benchmarks/compare_routes.cjs --pairs 20 --runs 10 --seed 42
+node benchmarks/compare_routes.cjs --pairs 200 --abc-runs 10 --seed 42
 ```
 
 Generate SVG charts for presentation after running the benchmark:
@@ -39,10 +39,10 @@ node benchmarks/test_benchmark.cjs
 For longer ABC runs:
 
 ```powershell
-node benchmarks/compare_routes.cjs --pairs 30 --runs 10 --seed 42 --abc-sources 20 --abc-cycles 100 --abc-limit 20
+node benchmarks/compare_routes.cjs --pairs 200 --abc-runs 10 --seed 42 --abc-sources 20 --abc-cycles 100 --abc-limit 20
 ```
 
-Options: `--pairs`, `--runs`, `--seed`, `--abc-sources`, `--abc-cycles`, `--abc-limit`, `--output DIR`, `--smoke`, and `--help`.
+Options: `--pairs`, `--abc-runs` (also accepted as `--runs`), `--seed`, `--abc-sources`, `--abc-cycles`, `--abc-limit`, `--output DIR`, `--smoke`, and `--help`.
 
 ## Output (under benchmarks/results/, not committed)
 
@@ -60,9 +60,9 @@ The same command also writes a second report and CSVs under `results/constrained
 
 1. All algorithms use the LC2 map, doorway survey and production `getEdgeCost()` rules. Wheelchair-inaccessible transitions, forbidden stairs, applicable width/slope/threshold constraints, and elevator-only cross-floor movement are treated identically.
 2. Scenarios include same-floor and cross-floor room pairs. Extra pairs use deterministic seeded sampling.
-3. Warm-up runs are excluded. Timed order rotates between methods to reduce systematic ordering effects. The graph is prepared for each timed query.
-4. Repeat each query; ABC uses a reproducible random seed and a configurable number of food sources/cycles.
-5. Dijkstra cost is computed separately as the ground truth for nonnegative weighted edges. Report gap as 100 × (route cost − Dijkstra cost) / Dijkstra cost, as well as success rate.
+3. Each method is warmed up once before timing. The order of the methods rotates across pairs. The graph is prepared for each timed query.
+4. By default all methods use the same 200 distinct ordered room pairs. A*, Dijkstra and Greedy run once per pair (200 timed trials each). ABC runs 10 times per pair with distinct reproducible seeds (2,000 timed trials). All 10 trials count toward the ABC summary. Each constrained method runs once per pair.
+5. The timed Dijkstra result for each pair supplies the reference cost for nonnegative weighted edges. Report gap as 100 × (route cost − Dijkstra cost) / Dijkstra cost, as well as success rate.
 6. Run multiple seeds on the same hardware/Node version to estimate variability; do not infer statistical significance from one short run.
 
 **Important:** The A* heuristic is a nonnegative graph-weight distance lower bound, designed to be admissible on the current graph; it has not been formally validated for every future geometry/transition extension. Any positive optimality gap compared to Dijkstra must be reported, not ignored. ABC is a tunable-budget heuristic and should not be presented as an equal-computation-cost comparison without further controls.

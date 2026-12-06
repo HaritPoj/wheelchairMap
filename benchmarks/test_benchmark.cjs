@@ -10,15 +10,20 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'lc2-benchmark-smoke-'));
 try {
   const script = path.join(__dirname, 'compare_routes.cjs');
   const run = spawnSync(process.execPath, [
-    script, '--smoke', '--output', output,
+    script, '--smoke', '--abc-runs', '10', '--output', output,
   ], { encoding: 'utf8', timeout: 120000 });
   assert.equal(run.status, 0, run.stderr || run.stdout || 'benchmark failed');
   const rows = fs.readFileSync(path.join(output, 'runs.csv'), 'utf8')
     .trim().split(/\r?\n/);
-  assert.equal(rows.length, 13, 'Expected 3 scenarios x 4 algorithms plus header');
+  assert.equal(rows.length, 40, 'Expected three deterministic trials and ten ABC trials per scenario, plus the header');
   for (const name of ['A*', 'Dijkstra', 'Greedy', 'ABC']) {
     const matches = rows.filter(row => row.includes(',' + name + ','));
-    assert.equal(matches.length, 3, name + ' should have three timed runs');
+    const repetitions = name === 'ABC' ? 10 : 1;
+    for (const scenario of ['Q01', 'Q02', 'Q03']) {
+      const trials = matches.filter(row => row.startsWith(scenario + ',')).map(row => row.split(','));
+      assert.deepEqual(trials.map(fields => Number(fields[4])), Array.from({ length: repetitions }, (_, i) => i + 1));
+      assert.equal(new Set(trials.map(fields => fields[5])).size, repetitions);
+    }
   }
   for (const file of ['summary.csv', 'scenarios.json', 'report.md']) {
     assert.ok(fs.existsSync(path.join(output, file)), file + ' should exist');
