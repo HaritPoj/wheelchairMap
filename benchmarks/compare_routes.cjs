@@ -184,7 +184,6 @@ function runSuite(config, mapData, constrained) {
     algorithms[name](scenarios[0].from, scenarios[0].to, rngFromSeed(config.seed));
   }
   const referenceName = constrained ? 'Resource-Constrained Dijkstra' : 'Dijkstra';
-  const suiteLabel = constrained ? 'Constrained' : 'Baseline';
   for (const [index, scenario] of scenarios.entries()) {
     const offset = index % names.length;
     const order = names.slice(offset).concat(names.slice(0, offset));
@@ -222,7 +221,6 @@ function runSuite(config, mapData, constrained) {
       const gap = row.success && optimum > 0 ? 100 * (row.cost - optimum) / optimum : null;
       records.push({ ...row, cost: round(row.cost), dijkstra_optimum: round(optimum), gap_percent: round(gap) });
     }
-    console.log(`${suiteLabel} room pairs completed: ${index + 1}/${scenarios.length}`);
   }
 
   const summary = names.map(name => {
