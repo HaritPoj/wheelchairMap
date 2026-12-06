@@ -13,6 +13,13 @@ try {
     script, '--smoke', '--abc-runs', '10', '--output', output,
   ], { encoding: 'utf8', timeout: 120000 });
   assert.equal(run.status, 0, run.stderr || run.stdout || 'benchmark failed');
+  assert.ok(run.stdout.includes('Baseline room pairs completed: 1/3'));
+  assert.ok(run.stdout.includes('Baseline room pairs completed: 3/3'));
+  assert.ok(run.stdout.includes('Constrained room pairs completed: 3/3'));
+  const report = fs.readFileSync(path.join(output, 'report.md'), 'utf8');
+  assert.ok(report.includes('| ABC | 30/30 (100%) |'));
+  const dijkstraLine = report.split('\n').find(line => line.startsWith('| Dijkstra |'));
+  assert.ok(dijkstraLine.includes('| 3/3 (100%) |') && dijkstraLine.endsWith('| 3/3 (100%) |'));
   const rows = fs.readFileSync(path.join(output, 'runs.csv'), 'utf8')
     .trim().split(/\r?\n/);
   assert.equal(rows.length, 40, 'Expected three deterministic trials and ten ABC trials per scenario, plus the header');

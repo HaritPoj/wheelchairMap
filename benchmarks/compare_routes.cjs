@@ -184,6 +184,7 @@ function runSuite(config, mapData, constrained) {
     algorithms[name](scenarios[0].from, scenarios[0].to, rngFromSeed(config.seed));
   }
   const referenceName = constrained ? 'Resource-Constrained Dijkstra' : 'Dijkstra';
+  const suiteLabel = constrained ? 'Constrained' : 'Baseline';
   for (const [index, scenario] of scenarios.entries()) {
     const offset = index % names.length;
     const order = names.slice(offset).concat(names.slice(0, offset));
@@ -221,11 +222,14 @@ function runSuite(config, mapData, constrained) {
       const gap = row.success && optimum > 0 ? 100 * (row.cost - optimum) / optimum : null;
       records.push({ ...row, cost: round(row.cost), dijkstra_optimum: round(optimum), gap_percent: round(gap) });
     }
+    console.log(`${suiteLabel} room pairs completed: ${index + 1}/${scenarios.length}`);
   }
 
   const summary = names.map(name => {
     const rows = records.filter(record => record.algorithm === name);
     const successful = rows.filter(row => row.success === 1);
+    const optimalTrials = successful.filter(row => Number.isFinite(row.dijkstra_optimum) &&
+      Math.abs(row.cost - row.dijkstra_optimum) <= 1e-6).length;
     const gaps = successful.map(row => row.gap_percent).filter(Number.isFinite);
     const costs = successful.map(row => row.cost).filter(Number.isFinite);
     const times = rows.map(row => row.elapsed_ms);
@@ -238,9 +242,8 @@ function runSuite(config, mapData, constrained) {
       p95_ms: round(percentile(times, 0.95)),
       mean_cost: round(mean(costs)),
       mean_gap_percent: round(mean(gaps)),
-      optimal_percent: round(100 * successful.filter(row =>
-        Math.abs(row.cost - row.dijkstra_optimum) <= 1e-6
-      ).length / rows.length, 2),
+      optimal_trials: optimalTrials,
+      optimal_percent: round(100 * optimalTrials / rows.length, 2),
       mean_expanded: round(mean(rows.map(row => row.expanded_nodes)
         .filter(Number.isFinite))),
       mean_abc_evaluations: round(mean(rows.map(row => row.abc_evaluations)
@@ -259,7 +262,7 @@ function runSuite(config, mapData, constrained) {
     csvText(summary, [
       'algorithm', 'trials', 'successes', 'success_percent', 'mean_ms',
       'median_ms', 'p95_ms', 'mean_cost', 'mean_gap_percent',
-      'optimal_percent', 'mean_expanded', 'mean_abc_evaluations',
+      'optimal_percent', 'mean_expanded', 'mean_abc_evaluations', 'optimal_trials',
     ]));
   fs.writeFileSync(path.join(config.output, 'scenarios.json'),
     JSON.stringify({
@@ -273,9 +276,9 @@ function runSuite(config, mapData, constrained) {
     }, null, 2) + '\n');
 
   const table = summary.map(row =>
-    '| ' + row.algorithm + ' | ' + row.success_percent + '% | ' +
+    `| ${row.algorithm} | ${row.successes}/${row.trials} (${row.success_percent}%) | ` +
     row.mean_ms + ' | ' + row.p95_ms + ' | ' + row.mean_gap_percent +
-    '% | ' + row.optimal_percent + '% |'
+    `% | ${row.optimal_trials}/${row.trials} (${row.optimal_percent}%) |`
   ).join('\n');
   const report = [
     '# LC2 wheelchair-routing algorithm benchmark',
@@ -283,7 +286,7 @@ function runSuite(config, mapData, constrained) {
     'Generated: ' + new Date().toISOString(),
     '',
     constrained ? '## Single elevator ride limit' : '## Baseline algorithms',
-    '| Algorithm | Success rate | Mean time (ms) | p95 (ms) | Mean optimality gap | Optimal answers |',
+    '| Algorithm | Successful trials | Mean time (ms) | p95 (ms) | Mean optimality gap | Optimal answers |',
     '|---|---:|---:|---:|---:|---:|',
     table,
     '',
