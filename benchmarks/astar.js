@@ -1,72 +1,9 @@
-// Benchmark-only search methods. compare_routes.cjs supplies the shared routing helpers.
-function createHeuristic(mapData) {
-  const { edges, nodeMap } = mapData;
-  let minCostPerHorizontalUnit = Infinity;
-  let minCostPerFloorLevel = Infinity;
+'use strict';
 
-  for (const edge of edges) {
-    const from = nodeMap[edge.from];
-    const to = nodeMap[edge.to];
-    if (!from || !to) continue;
-
-    const dx = (Number(from.x) || 0) - (Number(to.x) || 0);
-    const dy = (Number(from.y) || 0) - (Number(to.y) || 0);
-    const horizontalDistance = Math.hypot(dx, dy);
-    const fromFloor = numeric(from.floor);
-    const toFloor = numeric(to.floor);
-    const floorDistance =
-      fromFloor === null || toFloor === null
-        ? 0
-        : Math.abs(fromFloor - toFloor);
-
-    for (const [source, target] of [
-      [from, to],
-      [to, from],
-    ]) {
-      const cost = getEdgeCost(edge, source.id, target.id, nodeMap);
-      if (!Number.isFinite(cost) || cost < 0) continue;
-
-      if (horizontalDistance > 0) {
-        minCostPerHorizontalUnit = Math.min(
-          minCostPerHorizontalUnit,
-          cost / horizontalDistance
-        );
-      }
-
-      if (floorDistance > 0 && edge.transition) {
-        minCostPerFloorLevel = Math.min(
-          minCostPerFloorLevel,
-          cost / floorDistance
-        );
-      }
-    }
-  }
-
-  return (nodeId, goalId) => {
-    const node = nodeMap[nodeId];
-    const goal = nodeMap[goalId];
-    if (!node || !goal) return 0;
-
-    const dx = (Number(node.x) || 0) - (Number(goal.x) || 0);
-    const dy = (Number(node.y) || 0) - (Number(goal.y) || 0);
-    const horizontalDistance = Math.hypot(dx, dy);
-    const horizontalBound = Number.isFinite(minCostPerHorizontalUnit)
-      ? horizontalDistance * minCostPerHorizontalUnit
-      : 0;
-
-    const nodeFloor = numeric(node.floor);
-    const goalFloor = numeric(goal.floor);
-    const floorDistance =
-      nodeFloor === null || goalFloor === null
-        ? 0
-        : Math.abs(nodeFloor - goalFloor);
-    const floorBound = Number.isFinite(minCostPerFloorLevel)
-      ? floorDistance * minCostPerFloorLevel
-      : 0;
-
-    return Math.max(horizontalBound, floorBound);
-  };
-}
+const {
+  numeric, MinHeap, createAdjacency, getEdgeCost, getDoorMeasurements,
+  makeRouteConstraints, emptyConstrainedResult, dominatesRoute, createHeuristic,
+} = require('./routing-helpers');
 
 function compareQueueItems(a, b) {
   return (
@@ -265,3 +202,5 @@ function solveConstrainedAStar(startId, goalId, mapData, options = {}) {
 
   return emptyConstrainedResult();
 }
+
+module.exports = { findAStarPath, solveConstrainedAStar };

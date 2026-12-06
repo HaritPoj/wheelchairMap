@@ -4,24 +4,16 @@
 // Standalone Node.js benchmark. This module is never imported by the Expo app.
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const { performance } = require('node:perf_hooks');
 const os = require('node:os');
 
 const ROOT = path.resolve(__dirname, '..');
 
-function loadFunctions(relativePath, names, dependencies = {}) {
-  const source = fs.readFileSync(path.join(ROOT, relativePath), 'utf8')
-    .replace(/\bexport\s+function\s+/g, 'function ');
-  const context = { ...dependencies };
-  vm.createContext(context);
-  const exposed = names.map(name => name + ': ' + name).join(', ');
-  vm.runInContext(source + '\nthis.benchmarkExports = {' + exposed + '};', context, {
-    filename: relativePath,
-    timeout: 10000,
-  });
-  return context.benchmarkExports;
-}
+const { loadFunctions, adjacencyFor, pathCost, solveConstrainedRoute } = require('./routing-helpers');
+const { findAStarPath, solveConstrainedAStar } = require('./astar');
+const { dijkstra } = require('./dijkstra');
+const { greedyBestFirst } = require('./greedy');
+const { artificialBeeColony } = require('./abc');
 
 const { parseIndoorGML } = require('../assets/data/indoorgml/indoorGMLParser');
 const { migrateBuildingV1ToV2 } = loadFunctions(
@@ -30,15 +22,6 @@ const { migrateBuildingV1ToV2 } = loadFunctions(
 const { normalizeBuildingData } = loadFunctions(
   'assets/data/buildingAdapter.js', ['normalizeBuildingData']
 );
-const routing = loadFunctions('src/logic/pathfinder.js', [
-  'numeric', 'MinHeap', 'createAdjacency', 'getEdgeCost', 'getDoorMeasurements',
-  'makeRouteConstraints', 'emptyConstrainedResult', 'dominatesRoute', 'solveConstrainedRoute',
-]);
-const { MinHeap, createAdjacency, getEdgeCost, solveConstrainedRoute } = routing;
-const { createHeuristic, findAStarPath, solveConstrainedAStar } = loadFunctions(
-  'benchmarks/astar.js', ['createHeuristic', 'findAStarPath', 'solveConstrainedAStar'], routing
-);
-
 function readMap() {
   const gmlDir = path.join(ROOT, 'assets', 'data', 'indoorgml');
   const merged = parseIndoorGML(
@@ -115,214 +98,6 @@ function rngFromSeed(seed) {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function adjacencyFor(mapData) {
-  return createAdjacency(mapData.nodes, mapData.edges);
-}
-
-function neighbors(adjacency, id, goalId, nodeMap) {
-  const valid = [];
-  for (const { edge, next } of adjacency.get(id) || []) {
-    if (nodeMap[next].type === 'room' && next !== goalId && !nodeMap[next].accessibility?.throughRoom) continue;
-    const cost = getEdgeCost(edge, id, next, nodeMap);
-    if (Number.isFinite(cost) && cost >= 0) valid.push({ next, cost });
-  }
-  return valid;
-}
-
-function pathCost(route, mapData, adjacency) {
-  if (!Array.isArray(route) || route.length === 0) return Infinity;
-  if (route.length === 1) return 0;
-  const goalId = route[route.length - 1];
-  let sum = 0;
-  const visited = new Set();
-  for (let index = 1; index < route.length; index += 1) {
-    const source = route[index - 1];
-    const dest = route[index];
-    if (visited.has(source)) return Infinity;
-    visited.add(source);
-    const candidates = neighbors(adjacency, source, goalId, mapData.nodeMap)
-      .filter(item => item.next === dest);
-    if (!candidates.length) return Infinity;
-    sum += Math.min(...candidates.map(item => item.cost));
-  }
-  return sum;
-}
-
-function reconstruct(previous, startId, goalId) {
-  const path = [];
-  let current = goalId;
-  while (current !== undefined) {
-    path.unshift(current);
-    if (current === startId) return path;
-    current = previous.get(current);
-  }
-  return [];
-}
-
-// Dijkstra is the optimal-cost reference on this nonnegative weighted graph.
-function dijkstra(startId, goalId, mapData) {
-  const adjacency = adjacencyFor(mapData);
-  const queue = new MinHeap((a, b) => a.g - b.g || a.id.localeCompare(b.id));
-  const dist = new Map([[startId, 0]]);
-  const prev = new Map();
-  let expanded = 0;
-  queue.push({ id: startId, g: 0 });
-  while (queue.size) {
-    const current = queue.pop();
-    if (current.g !== dist.get(current.id)) continue;
-    expanded += 1;
-    if (current.id === goalId) {
-      return { path: reconstruct(prev, startId, goalId), expanded };
-    }
-    for (const { next, cost } of neighbors(adjacency, current.id, goalId, mapData.nodeMap)) {
-      const tentative = current.g + cost;
-      if (tentative >= (dist.get(next) ?? Infinity)) continue;
-      dist.set(next, tentative);
-      prev.set(next, current.id);
-      queue.push({ id: next, g: tentative });
-    }
-  }
-  return { path: [], expanded };
-}
-
-// Greedy = Greedy Best-First Search: prioritize h(n), not accumulated cost.
-function greedyBestFirst(startId, goalId, mapData) {
-  const adjacency = adjacencyFor(mapData);
-  const heuristic = createHeuristic(mapData);
-  const queue = new MinHeap((a, b) => a.h - b.h || a.id.localeCompare(b.id));
-  const seen = new Set([startId]);
-  const prev = new Map();
-  let expanded = 0;
-  queue.push({ id: startId, h: heuristic(startId, goalId) });
-  while (queue.size) {
-    const current = queue.pop();
-    expanded += 1;
-    if (current.id === goalId) {
-      return { path: reconstruct(prev, startId, goalId), expanded };
-    }
-    for (const { next } of neighbors(adjacency, current.id, goalId, mapData.nodeMap)) {
-      if (seen.has(next)) continue;
-      seen.add(next);
-      prev.set(next, current.id);
-      queue.push({ id: next, h: heuristic(next, goalId) });
-    }
-  }
-  return { path: [], expanded };
-}
-
-// Generate a feasible simple path without invoking any optimal search algorithm.
-// Randomized DFS backtracking is only a candidate representation/operator for ABC.
-function randomFeasiblePath(startId, goalId, adjacency, nodeMap, random, blocked, budget) {
-  if (blocked.has(startId)) return null;
-  const visited = new Set(blocked);
-  visited.add(startId);
-  const stack = [{ id: startId, choices: null, index: 0 }];
-  let expanded = 0;
-  while (stack.length && expanded < budget) {
-    const frame = stack[stack.length - 1];
-    if (frame.id === goalId) return stack.map(entry => entry.id);
-    if (frame.choices === null) {
-      expanded += 1;
-      const choices = neighbors(adjacency, frame.id, goalId, nodeMap)
-        .filter(entry => !visited.has(entry.next));
-      // Stochastic neighbor order makes alternative valid paths discoverable.
-      for (let i = choices.length - 1; i > 0; i -= 1) {
-        const j = Math.floor(random() * (i + 1));
-        [choices[i], choices[j]] = [choices[j], choices[i]];
-      }
-      frame.choices = choices;
-    }
-    if (frame.index >= frame.choices.length) {
-      visited.delete(frame.id);
-      stack.pop();
-      continue;
-    }
-    const next = frame.choices[frame.index++].next;
-    if (visited.has(next)) continue;
-    visited.add(next);
-    stack.push({ id: next, choices: null, index: 0 });
-  }
-  return null;
-}
-
-function artificialBeeColony(startId, goalId, mapData, config, random) {
-  const adjacency = adjacencyFor(mapData);
-  const nodeMap = mapData.nodeMap;
-  const budget = Math.max(500, mapData.nodes.length * 40);
-  const count = config.abcSources;
-  let evaluations = 0;
-  const makeNew = () => {
-    const route = randomFeasiblePath(
-      startId, goalId, adjacency, nodeMap, random, new Set(), budget
-    );
-    if (!route) return null;
-    evaluations += 1;
-    return { path: route, cost: pathCost(route, mapData, adjacency), trials: 0 };
-  };
-  const food = [];
-  for (let i = 0; i < count; i += 1) {
-    const source = makeNew();
-    if (source) food.push(source);
-  }
-  if (!food.length) return { path: [], evaluations };
-  let best = food.reduce((a, b) => a.cost <= b.cost ? a : b);
-  best = { ...best };
-
-  function explore(index) {
-    const current = food[index];
-    if (current.path.length < 2) return;
-    const cut = Math.floor(random() * (current.path.length - 1));
-    const prefix = current.path.slice(0, cut + 1);
-    const blocked = new Set(prefix.slice(0, -1));
-    const suffix = randomFeasiblePath(
-      prefix[prefix.length - 1], goalId, adjacency, nodeMap, random, blocked, budget
-    );
-    if (!suffix) {
-      current.trials += 1;
-      return;
-    }
-    const candidate = prefix.slice(0, -1).concat(suffix);
-    const score = pathCost(candidate, mapData, adjacency);
-    evaluations += 1;
-    if (score < current.cost) {
-      food[index] = { path: candidate, cost: score, trials: 0 };
-      if (score < best.cost) best = { ...food[index] };
-    } else {
-      current.trials += 1;
-    }
-  }
-
-  function chooseFoodSource() {
-    const fitness = food.map(item => 1 / (item.cost + 1));
-    const total = fitness.reduce((a, b) => a + b, 0);
-    let selection = random() * total;
-    for (let i = 0; i < fitness.length; i += 1) {
-      selection -= fitness[i];
-      if (selection <= 0) return i;
-    }
-    return fitness.length - 1;
-  }
-
-  for (let cycle = 0; cycle < config.abcCycles; cycle += 1) {
-    // Employed bees: local suffix-reconnection of each feasible route.
-    for (let i = 0; i < food.length; i += 1) explore(i);
-    // Onlooker bees: probabilistic selection by inverse route cost.
-    for (let i = 0; i < food.length; i += 1) explore(chooseFoodSource());
-    // Scout bees: abandon stagnant routes and discover new feasible routes.
-    for (let i = 0; i < food.length; i += 1) {
-      if (food[i].trials < config.abcLimit) continue;
-      const replacement = makeNew();
-      if (replacement) {
-        food[i] = replacement;
-        if (replacement.cost < best.cost) best = { ...replacement };
-      } else {
-        food[i].trials = 0;
-      }
-    }
-  }
-  return { path: best.path, evaluations };
 }
 
 function getPairs(mapData, count, seed) {

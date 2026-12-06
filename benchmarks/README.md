@@ -4,10 +4,10 @@ This experiment is **outside the React Native/Expo app**. It reads `lc2.gml` and
 
 | Algorithm | Definition | Qualification |
 |---|---|---|
-| A* | `findAStarPath()` from `benchmarks/astar.js` | Standalone A* baseline, with the same edge accessibility rules and heuristic |
-| Dijkstra | Uniform-cost search | Optimal-cost reference for nonnegative weights |
-| Greedy | Greedy Best-First Search (sorts frontier by heuristic) | May be nonoptimal |
-| ABC | Artificial Bee Colony discrete-route adaptation | Stochastic, fixed search budget |
+| A* | `findAStarPath()` from [astar.js](./astar.js) | Standalone A* baseline, with the same edge accessibility rules and heuristic |
+| Dijkstra | Uniform-cost search in [dijkstra.js](./dijkstra.js) | Optimal-cost reference for nonnegative weights |
+| Greedy | Greedy Best-First Search in [greedy.js](./greedy.js) | May be nonoptimal |
+| ABC | Artificial Bee Colony discrete-route adaptation in [abc.js](./abc.js) | Stochastic, fixed search budget |
 
 The ABC adaptation uses employed bees, onlooker bees, scout restarts, and randomized DFS to generate and repair valid candidate paths; it does not call Dijkstra or A* internally. It is an experimental ABC route-search adaptation, not a claim of implementing any specific published ABC variant.
 
